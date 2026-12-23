@@ -1,0 +1,64 @@
+name: match
+run-name: "${{ inputs.name }}: ${{ inputs.new }} (${{ inputs.new_flags }}) vs ${{ inputs.base }} (${{ inputs.base_flags }}), ${{ inputs.movetime }} ms"
+
+on:
+  workflow_dispatch:
+    inputs:
+      name: { description: "What is being tested", required: true }
+      new: { description: "New engine in engines/", required: true }
+      base: { description: "Base engine in engines/", required: true }
+      new_flags: { description: "SANE_FLAGS of the new engine (-1: default)", default: "-1" }
+      base_flags: { description: "SANE_FLAGS of the base engine (-1: default)", default: "-1" }
+      movetime: { description: "ms per move", default: "40" }
+      hash: { description: "Hash in MB", default: "16" }
+      minutes: { description: "Minutes per job", default: "30" }
+      jobs: { description: "JSON list, one entry per parallel job", default: "[1,2,3,4,5,6,7,8]" }
+
+permissions:
+  contents: read
+
+jobs:
+  play:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.jobs) }}
+    env:
+      NEW: ${{ inputs.new }}
+      BASE: ${{ inputs.base }}
+      NEW_FLAGS: ${{ inputs.new_flags }}
+      BASE_FLAGS: ${{ inputs.base_flags }}
+      MOVETIME: ${{ inputs.movetime }}
+      HASH: ${{ inputs.hash }}
+      MINUTES: ${{ inputs.minutes }}
+      SEED: ${{ github.run_number }}${{ matrix.shard }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install chess==2.0.0
+      # Two games at once: a runner has 4 threads on 2 cores. The tiny alpha and beta keep a single job from stopping early.
+      - shell: pwsh
+        run: |
+          python sprt.py --new "engines/$env:NEW" --base "engines/$env:BASE" --new-flags $env:NEW_FLAGS --base-flags $env:BASE_FLAGS `
+            --movetime $env:MOVETIME --hash $env:HASH --max-minutes $env:MINUTES --seed $env:SEED --workers 2 `
+            --alpha 1e-12 --beta 1e-12 | Tee-Object result.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.shard }}
+          path: result.txt
+
+  total:
+    needs: play
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: results }
+      - run: pip install chess==2.0.0
+      - run: python3 total.py results | tee -a "$GITHUB_STEP_SUMMARY"
