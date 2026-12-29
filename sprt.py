@@ -31,13 +31,24 @@ def opening(eng, rng, plies, limit_cp):
 
 
 def play(white, black, start, limit):
-    """White's score: 1, 0.5 or 0."""
+    """White's score: 1, 0.5 or 0. `limit` is a chess.engine.Limit or (seconds, increment) for real clocks."""
     b, game = start.copy(), object()
+    tc = limit if isinstance(limit, tuple) else None
+    clock = {True: tc[0], False: tc[0]} if tc else None
     lost, flat = 0, 0
     while not b.is_game_over(claim_draw=False):
         if b.can_claim_draw() or b.ply() > 400:
             return 0.5
+        if tc:
+            limit = chess.engine.Limit(white_clock=clock[True], black_clock=clock[False], white_inc=tc[1], black_inc=tc[1])
+        t = time.perf_counter()
         r = (white if b.turn else black).play(b, limit, game=game, info=chess.engine.INFO_SCORE)
+        if tc:
+            clock[b.turn] -= time.perf_counter() - t
+            if clock[b.turn] < 0:
+                print("lost on time:", "white" if b.turn else "black", flush=True)
+                return 0.0 if b.turn else 1.0
+            clock[b.turn] += tc[1]
         if r.move is None:
             raise RuntimeError("engine returned no move in " + b.fen())
         s = r.info.get("score")
@@ -73,7 +84,7 @@ def worker(a, wid, stop, out):
             engines[1].configure({name: value if not value.isdigit() else int(value)} if value not in ("true", "false") else {name: value == "true"})
         new, base = engines
         rng = random.Random(a.seed * 1000 + wid)
-        limit = chess.engine.Limit(time=a.movetime / 1000)
+        limit = tuple(map(float, a.tc.split("+"))) if a.tc else chess.engine.Limit(nodes=a.nodes) if a.nodes else chess.engine.Limit(time=a.movetime / 1000)
         while not stop.is_set():
             start = opening(new if a.base_options else base, rng, a.plies, a.balance)
             out.put((play(new, base, start, limit), 1.0 - play(base, new, start, limit)))
@@ -115,6 +126,9 @@ def main():
     ap.add_argument("--base-flags", type=int, default=-1)
     ap.add_argument("--base-options", default="", help="UCI options of the base engine, e.g. UCI_LimitStrength=true,UCI_Elo=2800")
     ap.add_argument("--movetime", type=int, default=20, help="ms per move")
+    ap.add_argument("--nodes", type=int, default=0, help="nodes per move instead of a time: compares nets without their speed")
+    ap.add_argument("--tc", default="", help="real clocks instead of a fixed time: seconds+increment, e.g. 3+0.03. The fairest test: "
+                    "with --movetime an engine that stops early is at a disadvantage")
     ap.add_argument("--workers", type=int, default=6, help="games at once; keep below the number of physical cores")
     ap.add_argument("--max-games", type=int, default=20000)
     ap.add_argument("--max-minutes", type=float, default=0)

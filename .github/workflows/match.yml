@@ -1,5 +1,5 @@
 name: match
-run-name: "${{ inputs.name }}: ${{ inputs.new }} (${{ inputs.new_flags }}) vs ${{ inputs.base }} (${{ inputs.base_flags }}), ${{ inputs.movetime }} ms"
+run-name: "${{ inputs.name }}: ${{ inputs.new }} (${{ inputs.new_flags }}) vs ${{ inputs.base }} (${{ inputs.base_flags }}), ${{ inputs.limit }}"
 
 on:
   workflow_dispatch:
@@ -9,8 +9,8 @@ on:
       base: { description: "Base engine in engines/", required: true }
       new_flags: { description: "SANE_FLAGS of the new engine (-1: default)", default: "-1" }
       base_flags: { description: "SANE_FLAGS of the base engine (-1: default)", default: "-1" }
-      movetime: { description: "ms per move", default: "40" }
-      hash: { description: "Hash in MB", default: "16" }
+      limit: { description: "--movetime MS, --nodes N or --tc S+INC", default: "--nodes 100000" }
+      workers: { description: "Games at once in a job: 4 for --nodes, 2 when time counts", default: "4" }
       minutes: { description: "Minutes per job", default: "30" }
       jobs: { description: "JSON list, one entry per parallel job", default: "[1,2,3,4,5,6,7,8]" }
 
@@ -30,8 +30,8 @@ jobs:
       BASE: ${{ inputs.base }}
       NEW_FLAGS: ${{ inputs.new_flags }}
       BASE_FLAGS: ${{ inputs.base_flags }}
-      MOVETIME: ${{ inputs.movetime }}
-      HASH: ${{ inputs.hash }}
+      LIMIT: ${{ inputs.limit }}
+      WORKERS: ${{ inputs.workers }}
       MINUTES: ${{ inputs.minutes }}
       SEED: ${{ github.run_number }}${{ matrix.shard }}
       PYTHONUTF8: "1"
@@ -40,11 +40,12 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install chess==2.0.0
-      # Two games at once: a runner has 4 threads on 2 cores. The tiny alpha and beta keep a single job from stopping early.
+      # A runner has 4 threads on 2 cores, so only two games at once when time counts. The tiny alpha and beta keep a single job from stopping early.
       - shell: pwsh
         run: |
+          $limit = $env:LIMIT.Split(' ')
           python sprt.py --new "engines/$env:NEW" --base "engines/$env:BASE" --new-flags $env:NEW_FLAGS --base-flags $env:BASE_FLAGS `
-            --movetime $env:MOVETIME --hash $env:HASH --max-minutes $env:MINUTES --seed $env:SEED --workers 2 `
+            @limit --max-minutes $env:MINUTES --seed $env:SEED --workers $env:WORKERS `
             --alpha 1e-12 --beta 1e-12 | Tee-Object result.txt
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
